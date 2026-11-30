@@ -1,0 +1,1 @@
+const pointFiles=[{"file":"gnss-0.bin","points":115962,"records":463848},{"file":"gnss-1.bin","points":119742,"records":478968},{"file":"gnss-2.bin","points":85524,"records":342096},{"file":"gnss-3.bin","points":88693,"records":354772}];

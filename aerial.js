@@ -1,0 +1,182 @@
+(() => {
+  const tm2='+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs';
+  const projection=proj4(tm2,'WGS84');
+  const location=(e,n)=>{
+    const [lon,lat]=projection.forward([e,n]);
+    return L.latLng(lat,lon);
+  };
+  const map=L.map('aerial-map',{maxZoom:22,zoomSnap:0.5});
+  const qa=$('map-qa');
+  const bounds=L.latLngBounds([]);
+  const reset=()=>map.fitBounds(bounds,{padding:[32,32],maxZoom:14});
+  const routeColors=['#26dcff','#ffb235','#d8a7ff','#ff72a9'];
+  const maps={};
+  for(const [id,layer] of Object.entries({photo:'PHOTO2',road:'EMAP'})){
+    maps[id]=L.tileLayer('https://wmts.nlsc.gov.tw/wmts/'+layer+'/default/GoogleMapsCompatible/{z}/{y}/{x}',{
+      maxNativeZoom:19,maxZoom:22,noWrap:true,
+      attribution:'<a href="https://maps.nlsc.gov.tw/S09SOA/pro/Wmts_ajax_list.jsp">國土測繪中心</a>'
+    });
+    maps[id].on('tileerror',()=>{if($('basemap').value===id){tileFailed=true;showStatus();}});
+  }
+  let tileFailed=false;
+  const activePoints=new Set();
+  const pointLayers=new Map();
+  const pending=new Map();
+  const failed=new Set();
+  const canv=L.DomUtil.create('canvas','gnss-canvas',map.getContainer());
+  Object.assign(canv.style,{position:'absolute',inset:'0',zIndex:'450',pointerEvents:'none',height:'100%',width:'100%',background:'transparent'});
+  let frame;
+  function showStatus(){
+    const messages=[];
+    if(tileFailed)messages.push('部分底圖圖磚載入失敗，可切換底圖或稍後重試。');
+    if(pending.size)messages.push('正在載入 GNSS 點位。');
+    if(failed.size)messages.push([...failed].map(i=>data[i].label).join('、')+'的 GNSS 點位載入失敗，請關閉圖層後重開。');
+    if(activePoints.size)messages.push([...activePoints].sort().filter(i=>pointLayers.has(i)).map(i=>data[i].label+' '+pointFiles[i].points.toLocaleString('zh-TW')+' 點').join(' · '));
+    qa.textContent=messages.filter(Boolean).join(' ');
+  }
+  function view(){
+    const size=map.getSize(), top=map.getPixelBounds().min;
+    return {size,top,scale:map.options.crs.scale(map.getZoom())/256};
+  }
+  function drawPoints(){
+    const {size,top,scale}=view(), ratio=devicePixelRatio||1;
+    canv.width=Math.round(size.x*ratio);canv.height=Math.round(size.y*ratio);
+    const ctx=canv.getContext('2d');ctx.scale(ratio,ratio);
+    const radius=map.getZoom()>=17?2.8:1.45;
+    for(const i of [...activePoints].sort()){
+      const route=pointLayers.get(i);
+      if(!route)continue;
+      ctx.fillStyle=routeColors[i];
+      for(let j=0;j<route.xy.length;j+=2){
+        const x=route.xy[j]*scale-top.x,y=route.xy[j+1]*scale-top.y;
+        if(x<0 || y<0 || x>size.x || y>size.y)continue;
+        ctx.fillRect(x-radius,y-radius,2*radius,2*radius);
+      }
+    }
+  }
+  function scheduleDraw(){
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(drawPoints);
+  }
+  async function loadPoints(i){
+    if(pointLayers.has(i)||pending.has(i))return;
+    const meta=pointFiles[i];
+    failed.delete(i);
+    pending.set(i,true);showStatus();
+    try{
+      const response=await fetch(meta.file);
+      if(!response.ok)throw Error(String(response.status));
+      const raw=new DataView(await response.arrayBuffer());
+      if(raw.byteLength!==meta.points*9)throw Error('Point file size mismatch');
+      const xy=new Float64Array(meta.points*2);
+      for(let j=0;j<meta.points;j++){
+        const k=j*9;
+        const p=map.project(location(raw.getUint32(k,true)/1000,raw.getUint32(k+4,true)/1000),0);
+        xy[j*2]=p.x;xy[j*2+1]=p.y;
+      }
+      pointLayers.set(i,{raw,xy});
+    }catch(error){
+      failed.add(i);console.error(error);
+    }finally{
+      pending.delete(i);showStatus();scheduleDraw();
+    }
+  }
+  function switchBasemap(){
+    tileFailed=false;
+    Object.values(maps).forEach(layer=>map.removeLayer(layer));
+    const layer=maps[$('basemap').value];
+    if(layer)layer.setOpacity(Number($('photo-opacity').value)/100).addTo(map);
+    showStatus();
+  }
+  function option(label,checked,change){
+    const wrapper=element('label');
+    const input=element('input');
+    input.type='checkbox';input.checked=checked;
+    input.addEventListener('change',()=>change(input.checked));
+    wrapper.append(input,label);
+    return wrapper;
+  }
+  const initialAlerts=[];
+  data.forEach((route,i)=>{
+    const row=element('div');row.className='layer-row';
+    const title=element('strong',route.label);
+    title.style.borderLeft='5px solid '+routeColors[i];title.style.paddingLeft='6px';
+    row.append(title);
+    const reference=[], byStatus=colors.map(()=>[]);
+    const alerts=L.layerGroup();
+    const status=new Uint8Array(route.end);
+    route.categories.forEach((ranges,s)=>ranges.forEach(([a,b])=>status.fill(s,a,b)));
+    for(const [a,b,e,n,x,y] of route.map){
+      const at=m=>location(e+(m-a)*(x-e)/(b-a),n+(m-a)*(y-n)/(b-a));
+      const endpoints=[at(a),at(b)];
+      endpoints.forEach(p=>bounds.extend(p));reference.push(endpoints);
+      for(let start=a;start<b;){
+        let stop=start+1;
+        while(stop<b && status[stop]===status[start])stop++;
+        byStatus[status[start]].push([at(start),at(stop)]);start=stop;
+      }
+    }
+    const baseline=L.polyline(reference,{color:'#fff',weight:3,dashArray:'6 5',interactive:false});
+    const coverage=L.layerGroup(byStatus.map((segments,s)=>L.polyline(segments,{color:colors[s],weight:5,interactive:false})));
+    for(const [from,to] of route.gaps){
+      const box=L.latLngBounds([]);
+      const lengths=new Map();
+      for(const [a,b,e,n,x,y] of route.map){
+        const start=Math.max(from,a),stop=Math.min(to,b);
+        if(start>=stop)continue;
+        for(const m of [start,stop]){
+          const px=e+(m-a)*(x-e)/(b-a),py=n+(m-a)*(y-n)/(b-a);
+          box.extend(location(px-8,py-8)).extend(location(px+8,py+8));
+        }
+        for(let m=start;m<stop;m++)lengths.set(status[m],(lengths.get(status[m])??0)+1);
+      }
+      if(!box.isValid())continue;
+      const popup=element('div');
+      popup.append(element('strong',route.label),element('div',fmt(from)+'–'+fmt(to)+'（'+(to-from)+' 公尺）'));
+      for(const [type,length] of [...lengths].sort((a,b)=>a[0]-b[0])){
+        popup.append(element('div',labels[type]+' '+length+' 公尺'));
+      }
+      L.rectangle(box,{color:'#ff3935',weight:3,fillColor:'#ff3935',fillOpacity:0.12,bubblingMouseEvents:false})
+        .bindPopup(popup).addTo(alerts);
+    }
+    initialAlerts.push(alerts);
+    row.append(option('GNSS 點',i===0,on=>{
+      if(on){activePoints.add(i);loadPoints(i);}else activePoints.delete(i);
+      showStatus();scheduleDraw();
+    }),option('CSV 基準線',false,on=>on?baseline.addTo(map):map.removeLayer(baseline)),
+    option('覆蓋結果',false,on=>on?coverage.addTo(map):map.removeLayer(coverage)),
+    option('差異警示',true,on=>on?alerts.addTo(map):map.removeLayer(alerts)));
+    $('map-layer-options').append(row);
+  });
+  map.on('move zoom resize viewreset',scheduleDraw);
+  map.on('click',event=>{
+    const {top,scale}=view();
+    let found, distance=9**2;
+    for(const i of activePoints){
+      const layer=pointLayers.get(i);
+      if(!layer)continue;
+      for(let j=0;j<layer.xy.length;j+=2){
+        const dx=layer.xy[j]*scale-top.x-event.containerPoint.x;
+        const dy=layer.xy[j+1]*scale-top.y-event.containerPoint.y;
+        const d=dx*dx+dy*dy;
+        if(d<distance){distance=d;found={i,raw:layer.raw,k:j/2*9};}
+      }
+    }
+    if(!found)return;
+    const {i,raw,k}=found;
+    const e=raw.getUint32(k,true)/1000,n=raw.getUint32(k+4,true)/1000;
+    const ll=location(e,n),mask=raw.getUint8(k+8);
+    const contents=element('div');
+    contents.append(element('strong',data[i].label),element('div',['PL','PR','SL','SR'].filter((_,j)=>mask&(1<<j)).join(' / ')),
+      element('div','TWD97 E '+e.toFixed(3)+'　N '+n.toFixed(3)),
+      element('div','WGS84 '+ll.lat.toFixed(8)+', '+ll.lng.toFixed(8)));
+    L.popup().setLatLng(ll).setContent(contents).openOn(map);
+  });
+  $('basemap').addEventListener('change',switchBasemap);
+  $('photo-opacity').addEventListener('input',e=>maps[$('basemap').value]?.setOpacity(+e.target.value/100));
+  $('map-reset').addEventListener('click',reset);
+  reset();switchBasemap();
+  initialAlerts.forEach(layer=>layer.addTo(map));
+  L.control.scale({imperial:false}).addTo(map);
+  activePoints.add(0);loadPoints(0);
+})();
