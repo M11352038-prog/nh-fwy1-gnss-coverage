@@ -98,6 +98,7 @@
   }
   const initialAlerts=[];
   const redBoxes=new Map();
+  const gapLines=L.layerGroup().addTo(map);
   data.forEach((route,i)=>{
     const row=element('div');row.className='layer-row';
     const title=element('strong',route.label);
@@ -122,6 +123,7 @@
     for(const [from,to] of route.gaps){
       const box=L.latLngBounds([]);
       const lengths=new Map();
+      const gapGeometry=colors.map(()=>[]);
       for(const [a,b,e,n,x,y] of route.map){
         const start=Math.max(from,a),stop=Math.min(to,b);
         if(start>=stop)continue;
@@ -129,7 +131,15 @@
           const px=e+(m-a)*(x-e)/(b-a),py=n+(m-a)*(y-n)/(b-a);
           box.extend(location(px-8,py-8)).extend(location(px+8,py+8));
         }
-        for(let m=start;m<stop;m++)lengths.set(status[m],(lengths.get(status[m])??0)+1);
+        for(let m=start;m<stop;){
+          const type=status[m];
+          let next=m+1;
+          while(next<stop && status[next]===type)next++;
+          const at=k=>location(e+(k-a)*(x-e)/(b-a),n+(k-a)*(y-n)/(b-a));
+          gapGeometry[type].push([at(m),at(next)]);
+          lengths.set(type,(lengths.get(type)??0)+next-m);
+          m=next;
+        }
       }
       if(!box.isValid())continue;
       const popup=element('div');
@@ -139,7 +149,10 @@
       }
       const rectangle=L.rectangle(box,{color:'#ff3935',weight:3,fillColor:'#ff3935',fillOpacity:0.12,bubblingMouseEvents:false})
         .bindPopup(popup).addTo(alerts);
-      redBoxes.set(i+":"+from,{rectangle,alerts,length:to-from,popup});
+      const trace=L.layerGroup(gapGeometry.flatMap((segments,type)=>segments.length?[
+        L.polyline(segments,{color:type===0?"#ff3935":type===2?"#ff9d27":colors[type],weight:6,bubblingMouseEvents:false}).bindPopup(popup.cloneNode(true))
+      ]:[]));
+      redBoxes.set(i+":"+from,{rectangle,alerts,length:to-from,popup,trace,box,route,from,to});
     }
     initialAlerts.push(alerts);
     row.append(option('GNSS 點',i===0,on=>{
@@ -147,7 +160,7 @@
       showStatus();scheduleDraw();
     }),option('CSV 基準線',false,on=>on?baseline.addTo(map):map.removeLayer(baseline)),
     option('覆蓋結果',false,on=>on?coverage.addTo(map):map.removeLayer(coverage)),
-    option('差異警示',true,on=>on?alerts.addTo(map):map.removeLayer(alerts)));
+    option('差異警示',true,on=>{if(on)alerts.addTo(map);else map.removeLayer(alerts);refreshPlan();}));
     $('map-layer-options').append(row);
   });
   map.on('move zoom resize viewreset',scheduleDraw);
@@ -219,10 +232,12 @@
     planLayer.clearLayers();
     if($('show-plans').checked)selected.forEach(i=>planLayer.addLayer(planLines[i]));
     const preview=$('forecast-map').checked;
-    for(const [key,{rectangle,alerts,length,popup}] of redBoxes){
+    gapLines.clearLayers();
+    for(const [key,{rectangle,alerts,length,popup,trace}] of redBoxes){
       const matched=byBox.get(key)?.size??0;
       if(preview&&matched===length)alerts.removeLayer(rectangle);
       else if(!alerts.hasLayer(rectangle))alerts.addLayer(rectangle);
+      if($("gap-lines").checked&&map.hasLayer(alerts)&&!(preview&&matched===length))gapLines.addLayer(trace);
       popup.querySelector('.forecast-detail')?.remove();
       if(preview&&matched>0&&matched<length){
         const note=element('div','補收後預估剩 '+(length-matched)+' 公尺');
@@ -230,6 +245,17 @@
       }
     }
   }
+  [...redBoxes.values()].sort((a,b)=>b.length-a.length).slice(0,6).forEach(({box,route,from,to,length,popup})=>{
+    const button=element("button",route.label+" "+fmt(from)+"–"+fmt(to)+" · "+length+" m");
+    button.type="button";button.className="download";
+    button.addEventListener("click",()=>{
+      map.getContainer().scrollIntoView({block:"center"});
+      map.fitBounds(box,{maxZoom:18,padding:[40,40]});
+      L.popup().setLatLng(box.getCenter()).setContent(popup.cloneNode(true)).openOn(map);
+    });
+    $("gap-shortlist").append(button);
+  });
+  $("gap-lines").addEventListener("change",refreshPlan);
   $('show-plans').addEventListener('change',refreshPlan);
   $('forecast-map').addEventListener('change',refreshPlan);
   $('plan-select-all').addEventListener('click',()=>{planInputs.forEach(input=>input.checked=true);refreshPlan();});
