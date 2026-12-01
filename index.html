@@ -9,6 +9,7 @@
 :root{color-scheme:light;--ink:#122834;--muted:#526773;--line:#dce5e8;--green:#11755f;--amber:#be710b;--red:#be423e;--gray:#788994;--purple:#744e9c}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:var(--ink);font-family:"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif;line-height:1.6}header{background:#102b36;color:#fff;padding:40px 24px 43px}header div,main{max-width:1180px;margin:auto}header p{margin:5px 0;color:#bad5d8}header h1{margin:3px 0;font-size:clamp(30px,6vw,52px);line-height:1.2;letter-spacing:-.035em}main{padding:24px 18px 48px}section,details{background:white;border:1px solid var(--line);border-radius:14px;margin-bottom:18px;padding:20px}h2{font-size:20px;margin:0 0 10px}p{margin:8px 0}.muted{color:var(--muted)}.callout{border-left:5px solid var(--amber)}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}.card{background:white;border:1px solid var(--line);border-radius:12px;display:block;text-align:left;padding:16px;color:inherit;width:100%;cursor:pointer;font:inherit}.card[aria-pressed=true]{border:2px solid var(--green);padding:15px}.card strong{font-size:32px;display:block;font-variant-numeric:tabular-nums;line-height:1.3}.card small{display:block;color:var(--muted)}.layout{display:grid;grid-template-columns:1fr 1fr;gap:18px}.chartrow{display:grid;grid-template-columns:84px 1fr;align-items:center;gap:10px;margin:8px 0}.track{height:17px;background:#eef2f3;border-radius:4px;overflow:hidden;position:relative}.track span{position:absolute;top:0;height:100%}.ticks{display:flex;justify-content:space-between;margin-left:94px;font-size:12px;color:var(--muted)}.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px;margin:8px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0}select,button.download{font:inherit;border:1px solid #91a5ad;border-radius:6px;padding:4px 9px;background:white;color:inherit}.download{cursor:pointer}canvas{display:block;width:100%;height:255px;background:#edf3f4;border-radius:8px}.scroll{overflow:auto;max-height:440px}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#eef3f4}tbody tr:hover{background:#f2f7f7}.swatch{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}a{color:#126758}summary{cursor:pointer;font-weight:700}@media(max-width:850px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}}@media(max-width:400px){main{padding-inline:10px}section,details{padding:12px}.card{padding:10px}.card[aria-pressed=true]{padding:9px}.card strong{font-size:25px}}
 #aerial-map{height:clamp(340px,60vh,620px);border-radius:8px;background:#dce7eb}.map-controls{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:8px 0}.map-controls label{white-space:nowrap}.layer-row{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}.layer-row strong{min-width:94px}.map-layer-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;margin:12px 0}.leaflet-gnss-pane{pointer-events:none}.map-qa{min-height:1.6em}@media(max-width:850px){.map-layer-options{grid-template-columns:1fr}}
+.plan-summary{background:#eef5fb;border:1px solid #c5dae8;border-radius:8px;padding:10px 14px}.plan-list{max-height:255px;overflow:auto;display:grid;gap:5px}.plan-list label{display:block}.plan-list small{color:var(--muted);margin-left:6px}
 </style>
 </head>
 <body>
@@ -18,6 +19,11 @@
 <section><h2>全車道掃描驗收</h2><p id="lane-summary"></p><p class="muted">逐車道掃描完成率待確認。GNSS 紀錄可用來確認四鏡與路線覆蓋，逐條車道的完成里程需有車道定位或逐趟車道紀錄。</p></section><div id="cards" class="cards" aria-label="選擇路線"></div>
 <section aria-labelledby="aerial-heading"><h2 id="aerial-heading">航測圖與 GNSS 點位</h2>
 <div class="map-controls"><label>底圖 <select id="basemap"><option value="photo">國土測繪中心正射影像</option><option value="road">臺灣通用電子地圖</option><option value="none">無底圖</option></select></label><button type="button" class="download" id="map-reset">縮放至國道範圍</button><label>底圖透明度 <input type="range" id="photo-opacity" value="100" min="0" max="100"></label></div>
+<details id="plan-panel" open><summary>補收計畫與完成度估算</summary>
+<p id="plan-summary" class="plan-summary" aria-live="polite"></p><p id="plan-all" class="muted"></p>
+<div class="map-controls"><label><input id="show-plans" type="checkbox" checked>顯示補收路線</label><label><input id="forecast-map" type="checkbox">在地圖預覽解除紅框</label><button type="button" class="download" id="plan-select-all">全選</button><button type="button" class="download" id="plan-select-none">清除選取</button></div>
+<div id="plan-list" class="plan-list"></div>
+<p class="muted">勾選路線模擬補收完成。以 CSV 標註里程為限，逐公尺比較 WKT 折線與相同方向平面主線，距離須在 15 公尺內，方向差在 60° 內。重疊路線只計一次，紅框整段補齊才解除。高架引道先列為待核對。估算反映主線路線覆蓋，逐車道完成度仍需以補收後的 GNSS 或車道紀錄核對。</p></details>
 <div id="map-layer-options" class="map-layer-options"></div><div id="aerial-map" aria-label="航測正射影像與 GNSS 套疊地圖"></div>
 <p class="muted">紅框標示差異路段，點選可查看起訖樁號與差異類型。可依路線關閉「差異警示」。</p><p class="muted">點選 GNSS 點查看座標與鏡頭。點位保留原始座標，未吸附至基準線。同一組的鏡頭座標相同時，共用一個點。正射影像為平面圖資，可切換圖層檢查高架和平面重疊處。</p>
 <p id="map-qa" class="muted map-qa" aria-live="polite"></p></section>
@@ -131,6 +137,7 @@ render();
 <script src="leaflet.js"></script>
 <script src="proj4.js"></script>
 <script src="point-data.js"></script>
-<script src="aerial.js"></script>
+<script src="plan-data.js"></script>
+<script src="aerial.js?v=plan-1"></script>
 </body>
 </html>

@@ -97,6 +97,7 @@
     return wrapper;
   }
   const initialAlerts=[];
+  const redBoxes=new Map();
   data.forEach((route,i)=>{
     const row=element('div');row.className='layer-row';
     const title=element('strong',route.label);
@@ -136,8 +137,9 @@
       for(const [type,length] of [...lengths].sort((a,b)=>a[0]-b[0])){
         popup.append(element('div',labels[type]+' '+length+' 公尺'));
       }
-      L.rectangle(box,{color:'#ff3935',weight:3,fillColor:'#ff3935',fillOpacity:0.12,bubblingMouseEvents:false})
+      const rectangle=L.rectangle(box,{color:'#ff3935',weight:3,fillColor:'#ff3935',fillOpacity:0.12,bubblingMouseEvents:false})
         .bindPopup(popup).addTo(alerts);
+      redBoxes.set(i+":"+from,{rectangle,alerts,length:to-from,popup});
     }
     initialAlerts.push(alerts);
     row.append(option('GNSS 點',i===0,on=>{
@@ -178,5 +180,60 @@
   reset();switchBasemap();
   initialAlerts.forEach(layer=>layer.addTo(map));
   L.control.scale({imperial:false}).addTo(map);
+  const planLines=plans.map(plan=>{
+    const popup=element('div');
+    popup.append(element('strong',plan.name));
+    if(plan.description)popup.append(element('div',plan.description));
+    if(plan.ramp)popup.append(element('div','高架引道 · 里程歸屬待核對'));
+    return L.polyline(plan.line.map(([lon,lat])=>[lat,lon]),{
+      color:plan.ramp?'#aa62df':'#2588fa',weight:5,opacity:0.9,dashArray:'9 6',bubblingMouseEvents:false
+    }).bindPopup(popup);
+  });
+  const planLayer=L.layerGroup().addTo(map);
+  const planInputs=plans.map((plan,i)=>{
+    const label=option(plan.name,true,refreshPlan);
+    const matched=plan.results.reduce((sum,[,,a,b])=>sum+b-a,0);
+    label.append(element('small',plan.ramp?'高架引道待核對':matched?'可補 '+matched+' 公尺':'未匹配現有紅框'));
+    $('plan-list').append(label);
+    return label.querySelector('input');
+  });
+  function estimate(inputs){
+    const byBox=new Map();
+    for(const i of inputs){
+      for(const [route,from,a,b] of plans[i].results){
+        const key=route+':'+from;
+        if(!byBox.has(key))byBox.set(key,new Set());
+        for(let m=a;m<b;m++)byBox.get(key).add(m);
+      }
+    }
+    const added=[...byBox.values()].reduce((sum,meters)=>sum+meters.size,0);
+    const closed=[...byBox].filter(([key,meters])=>meters.size===redBoxes.get(key).length).length;
+    return {byBox,added,closed};
+  }
+  const allPlan=estimate(plans.map((_,i)=>i));
+  $('plan-all').textContent='全部 '+plans.length+' 條完成情境：'+pct(covered+allPlan.added,target)+'，增加 '+allPlan.added+' 公尺，預估解除 '+allPlan.closed+'／'+redBoxes.size+' 個紅框。';
+  function refreshPlan(){
+    const selected=planInputs.flatMap((input,i)=>input.checked?[i]:[]);
+    const {byBox,added,closed}=estimate(selected);
+    $('plan-summary').textContent='已選 '+selected.length+'／'+plans.length+' 條 · '+pct(covered,target)+' → '+pct(covered+added,target)+'（+'+(100*added/target).toFixed(2)+' 個百分點）· 解除 '+closed+' 個紅框，剩 '+(redBoxes.size-closed)+' 個。';
+    planLayer.clearLayers();
+    if($('show-plans').checked)selected.forEach(i=>planLayer.addLayer(planLines[i]));
+    const preview=$('forecast-map').checked;
+    for(const [key,{rectangle,alerts,length,popup}] of redBoxes){
+      const matched=byBox.get(key)?.size??0;
+      if(preview&&matched===length)alerts.removeLayer(rectangle);
+      else if(!alerts.hasLayer(rectangle))alerts.addLayer(rectangle);
+      popup.querySelector('.forecast-detail')?.remove();
+      if(preview&&matched>0&&matched<length){
+        const note=element('div','補收後預估剩 '+(length-matched)+' 公尺');
+        note.className='forecast-detail';popup.append(note);
+      }
+    }
+  }
+  $('show-plans').addEventListener('change',refreshPlan);
+  $('forecast-map').addEventListener('change',refreshPlan);
+  $('plan-select-all').addEventListener('click',()=>{planInputs.forEach(input=>input.checked=true);refreshPlan();});
+  $('plan-select-none').addEventListener('click',()=>{planInputs.forEach(input=>input.checked=false);refreshPlan();});
+  refreshPlan();
   activePoints.add(0);loadPoints(0);
 })();
