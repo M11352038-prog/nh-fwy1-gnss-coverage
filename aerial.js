@@ -105,7 +105,7 @@
     title.style.borderLeft='5px solid '+routeColors[i];title.style.paddingLeft='6px';
     row.append(title);
     const reference=[], byStatus=colors.map(()=>[]);
-    const auxiliaryStarts=new Set(route.laneDetails.filter(([, , auxiliary])=>auxiliary.length>0).map(([start])=>start));
+    const auxiliaryStations=new Set(route.auxiliaryStations);
     const alerts=L.layerGroup();
     const status=new Uint8Array(route.end);
     route.categories.forEach((ranges,s)=>ranges.forEach(([a,b])=>status.fill(s,a,b)));
@@ -113,7 +113,7 @@
       const at=m=>location(e+(m-a)*(x-e)/(b-a),n+(m-a)*(y-n)/(b-a));
       const endpoints=[at(a),at(b)];
       endpoints.forEach(p=>bounds.extend(p));
-      if(!auxiliaryStarts.has(a))reference.push(endpoints);
+      if(!auxiliaryStations.has(a)&&!auxiliaryStations.has(b))reference.push(endpoints);
       for(let start=a;start<b;){
         let stop=start+1;
         while(stop<b && status[stop]===status[start])stop++;
