@@ -11,6 +11,7 @@
 #aerial-map{height:clamp(340px,60vh,620px);border-radius:8px;background:#dce7eb}.map-controls{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:8px 0}.map-controls label{white-space:nowrap}.layer-row{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}.layer-row strong{min-width:94px}.map-layer-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;margin:12px 0}.leaflet-gnss-pane{pointer-events:none}.map-qa{min-height:1.6em}@media(max-width:850px){.map-layer-options{grid-template-columns:1fr}}
 .plan-summary{background:#eef5fb;border:1px solid #c5dae8;border-radius:8px;padding:10px 14px}.plan-list{max-height:255px;overflow:auto;display:grid;gap:5px}.plan-list label{display:block}.plan-list small{color:var(--muted);margin-left:6px}
 #source-table td:nth-child(1),#source-table th:nth-child(1){position:sticky;left:0;background:#eef3f4;z-index:1}#source-table th:nth-child(1){z-index:2}
+.auxiliary-station{background:#ffcf40;border:1px solid #433506;border-radius:1px}
 </style>
 </head>
 <body>
@@ -34,7 +35,10 @@
 <p>CSV 口徑下共 1.799 公里待查。舊版 4.261 公里中，2.462 公里是高架 CSV 首筆樁號前的範圍差額。</p>
 <label><input id="gap-lines" type="checkbox" checked>沿主線標出待查路段（紅色未匹配、橙色距離待查）</label>
 <div id="gap-shortlist" class="map-controls" aria-label="最長待查路段"></div></details>
-<div id="map-layer-options" class="map-layer-options"></div><div id="aerial-map" aria-label="航測正射影像與 GNSS 套疊地圖"></div>
+<div id="map-layer-options" class="map-layer-options"></div><details id="aux-panel" open><summary>輔助車道路段圖層</summary>
+<p class="muted">涵蓋原表的輔助、加速與減速車道。CSV 基準位置以方點顯示。GNSS 點顯示距該類區間基準 25 公尺內的同向檔案點位，覆蓋結果與警示沿用路線比對，逐車道完成度另待核對。</p>
+<div id="aux-layer-options" class="map-layer-options"></div></details>
+<div id="aerial-map" aria-label="航測正射影像與 GNSS 套疊地圖"></div>
 <p class="muted">紅框標示差異路段，點選可查看起訖樁號與差異類型。可依路線關閉「差異警示」。</p><p class="muted">點選 GNSS 點查看座標與鏡頭。點位保留原始座標，未吸附至基準線。同一組的鏡頭座標相同時，共用一個點。正射影像為平面圖資，可切換圖層檢查高架和平面重疊處。</p>
 <p id="map-qa" class="muted map-qa" aria-live="polite"></p></section>
 <div class="layout">
@@ -154,7 +158,7 @@ render();
 <script src="proj4.js"></script>
 <script src="point-data.js"></script>
 <script src="plan-data.js"></script>
-<script src="aerial.js?v=baseline-3"></script>
+<script src="aerial.js?v=aux-1"></script>
 <script src="source-preview.js?v=1"></script>
 </body>
 </html>

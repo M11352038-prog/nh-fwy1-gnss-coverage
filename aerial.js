@@ -20,6 +20,8 @@
   }
   let tileFailed=false;
   const activePoints=new Set();
+  const activeAuxPoints=new Set();
+  const auxiliaryGrids=[];
   const pointLayers=new Map();
   const pending=new Map();
   const failed=new Set();
@@ -32,6 +34,10 @@
     if(pending.size)messages.push('正在載入 GNSS 點位。');
     if(failed.size)messages.push([...failed].map(i=>data[i].label).join('、')+'的 GNSS 點位載入失敗，請關閉圖層後重開。');
     if(activePoints.size)messages.push([...activePoints].sort().filter(i=>pointLayers.has(i)).map(i=>data[i].label+' '+pointFiles[i].points.toLocaleString('zh-TW')+' 點').join(' · '));
+    for(const i of activeAuxPoints){
+      const layer=pointLayers.get(i);
+      if(layer)messages.push(data[i].label+"輔助區間附近 "+layer.auxCount.toLocaleString("zh-TW")+" 點");
+    }
     qa.textContent=messages.filter(Boolean).join(' ');
   }
   function view(){
@@ -43,11 +49,12 @@
     canv.width=Math.round(size.x*ratio);canv.height=Math.round(size.y*ratio);
     const ctx=canv.getContext('2d');ctx.scale(ratio,ratio);
     const radius=map.getZoom()>=17?2.8:1.45;
-    for(const i of [...activePoints].sort()){
+    for(const i of [...new Set([...activePoints,...activeAuxPoints])].sort()){
       const route=pointLayers.get(i);
       if(!route)continue;
       ctx.fillStyle=routeColors[i];
       for(let j=0;j<route.xy.length;j+=2){
+        if(!activePoints.has(i)&&!route.auxMask[j/2])continue;
         const x=route.xy[j]*scale-top.x,y=route.xy[j+1]*scale-top.y;
         if(x<0 || y<0 || x>size.x || y>size.y)continue;
         ctx.fillRect(x-radius,y-radius,2*radius,2*radius);
@@ -69,12 +76,16 @@
       const raw=new DataView(await response.arrayBuffer());
       if(raw.byteLength!==meta.points*9)throw Error('Point file size mismatch');
       const xy=new Float64Array(meta.points*2);
+      const auxMask=new Uint8Array(meta.points);
+      let auxCount=0;
       for(let j=0;j<meta.points;j++){
         const k=j*9;
-        const p=map.project(location(raw.getUint32(k,true)/1000,raw.getUint32(k+4,true)/1000),0);
+        const x=raw.getUint32(k,true)/1000,y=raw.getUint32(k+4,true)/1000;
+        if(nearAuxiliary(i,x,y)){auxMask[j]=1;auxCount++;}
+        const p=map.project(location(x,y),0);
         xy[j*2]=p.x;xy[j*2+1]=p.y;
       }
-      pointLayers.set(i,{raw,xy});
+      pointLayers.set(i,{raw,xy,auxMask,auxCount});
     }catch(error){
       failed.add(i);console.error(error);
     }finally{
@@ -95,6 +106,69 @@
     input.addEventListener('change',()=>change(input.checked));
     wrapper.append(input,label);
     return wrapper;
+  }
+  function nearAuxiliary(i,x,y){
+    const key=Math.floor(x/50)+','+Math.floor(y/50);
+    return (auxiliaryGrids[i].get(key)??[]).some(([e,n,dx,dy,len2])=>{
+      const t=Math.max(0,Math.min(1,((x-e)*dx+(y-n)*dy)/len2));
+      return (x-e-t*dx)**2+(y-n-t*dy)**2<=625;
+    });
+  }
+  function auxiliaryLayers(route,i,status){
+    const grid=new Map();
+    auxiliaryGrids[i]=grid;
+    const details=new Map(route.laneDetails.filter(([, ,aux])=>aux.length).map(entry=>[entry[0],entry[2]]));
+    const points=L.layerGroup(),alerts=L.layerGroup(),segments=colors.map(()=>[]);
+    for(const [a,b,e,n,x,y] of route.map){
+      const types=details.get(a);
+      if(!types)continue;
+      const dx=x-e,dy=y-n;
+      const geometry=[e,n,dx,dy,dx*dx+dy*dy];
+      for(let col=Math.floor((Math.min(e,x)-25)/50);col<=Math.floor((Math.max(e,x)+25)/50);col++){
+        for(let row=Math.floor((Math.min(n,y)-25)/50);row<=Math.floor((Math.max(n,y)+25)/50);row++){
+          const key=col+','+row;
+          if(!grid.has(key))grid.set(key,[]);
+          grid.get(key).push(geometry);
+        }
+      }
+      const at=m=>location(e+(m-a)*dx/(b-a),n+(m-a)*dy/(b-a));
+      const info=(start,end,state)=>{
+        const popup=element('div');
+        popup.append(element('strong',route.label+' · 輔助車道路段'),
+          element('div',fmt(start)+'–'+fmt(end)),
+          element('div',types.map(([name,width])=>name+' '+width+' m').join('、')));
+        if(state)popup.append(element('div',state+'（路線比對）'));
+        return popup;
+      };
+      const icon=L.divIcon({className:'auxiliary-station',iconSize:[8,8]});
+      L.marker(at(a),{icon}).bindPopup(info(a,b)).addTo(points);
+      for(let from=a;from<b;){
+        const state=status[from];
+        let to=from+1;
+        while(to<b&&status[to]===state)to++;
+        const line=[at(from),at(to)];
+        segments[state].push(line);
+        if(state!==1){
+          const box=L.latLngBounds(line).pad(0.25);
+          const center=box.getCenter();
+          box.extend([center.lat-0.00006,center.lng-0.00006]).extend([center.lat+0.00006,center.lng+0.00006]);
+          L.rectangle(box,{color:'#ff9452',weight:2,dashArray:'4 4',fillOpacity:0.06,bubblingMouseEvents:false})
+            .bindPopup(info(from,to,labels[state])).addTo(alerts);
+        }
+        from=to;
+      }
+    }
+    const coverage=L.layerGroup(segments.map((lines,s)=>L.polyline(lines,{color:colors[s],weight:5,dashArray:'6 5',interactive:false})));
+    const row=element('div');row.className='layer-row';
+    const title=element('strong',route.label);
+    title.style.borderLeft='5px solid '+routeColors[i];title.style.paddingLeft='6px';
+    row.append(title,option('GNSS 點',false,on=>{
+      if(on){activeAuxPoints.add(i);loadPoints(i);}else activeAuxPoints.delete(i);
+      showStatus();scheduleDraw();
+    }),option('CSV 基準位置',false,on=>on?points.addTo(map):map.removeLayer(points)),
+    option('覆蓋結果',false,on=>on?coverage.addTo(map):map.removeLayer(coverage)),
+    option('差異警示',false,on=>on?alerts.addTo(map):map.removeLayer(alerts)));
+    $('aux-layer-options').append(row);
   }
   const initialAlerts=[];
   const redBoxes=new Map();
@@ -164,15 +238,17 @@
     option('覆蓋結果',false,on=>on?coverage.addTo(map):map.removeLayer(coverage)),
     option('差異警示',true,on=>{if(on)alerts.addTo(map);else map.removeLayer(alerts);refreshPlan();}));
     $('map-layer-options').append(row);
+    auxiliaryLayers(route,i,status);
   });
   map.on('move zoom resize viewreset',scheduleDraw);
   map.on('click',event=>{
     const {top,scale}=view();
     let found, distance=9**2;
-    for(const i of activePoints){
+    for(const i of new Set([...activePoints,...activeAuxPoints])){
       const layer=pointLayers.get(i);
       if(!layer)continue;
       for(let j=0;j<layer.xy.length;j+=2){
+        if(!activePoints.has(i)&&!layer.auxMask[j/2])continue;
         const dx=layer.xy[j]*scale-top.x-event.containerPoint.x;
         const dy=layer.xy[j+1]*scale-top.y-event.containerPoint.y;
         const d=dx*dx+dy*dy;
