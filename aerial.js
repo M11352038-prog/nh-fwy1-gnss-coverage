@@ -107,6 +107,16 @@
     wrapper.append(input,label);
     return wrapper;
   }
+  function laneTooltip(route,from,to,entry){
+    const [,mainCount,aux,unknown,main]=entry;
+    const tip=element('div');
+    tip.append(element('strong',route.label+' · '+fmt(from)+'–'+fmt(to)),
+      element('div','共 '+(mainCount+aux.length+unknown)+' 車道'));
+    for(const [number,width] of main)tip.append(element('div','第 '+number+' 車道 · '+width.toFixed(3)+' m'));
+    for(const [type,width,number] of aux)tip.append(element('div','輔助欄 '+number+' · '+type+' · '+width.toFixed(3)+' m'));
+    if(unknown)tip.append(element('div','待分類 '+unknown+' 車道'));
+    return tip;
+  }
   function nearAuxiliary(i,x,y){
     const key=Math.floor(x/50)+','+Math.floor(y/50);
     return (auxiliaryGrids[i].get(key)??[]).some(([e,n,dx,dy,len2])=>{
@@ -117,11 +127,12 @@
   function auxiliaryLayers(route,i,status){
     const grid=new Map();
     auxiliaryGrids[i]=grid;
-    const details=new Map(route.laneDetails.filter(([, ,aux])=>aux.length).map(entry=>[entry[0],entry[2]]));
+    const details=new Map(route.laneDetails.filter(([, ,aux])=>aux.length).map(entry=>[entry[0],entry]));
     const points=L.layerGroup(),alerts=L.layerGroup(),segments=colors.map(()=>[]);
     for(const [a,b,e,n,x,y] of route.map){
-      const types=details.get(a);
-      if(!types)continue;
+      const entry=details.get(a);
+      if(!entry)continue;
+      const types=entry[2];
       const dx=x-e,dy=y-n;
       const geometry=[e,n,dx,dy,dx*dx+dy*dy];
       for(let col=Math.floor((Math.min(e,x)-25)/50);col<=Math.floor((Math.max(e,x)+25)/50);col++){
@@ -141,7 +152,7 @@
         return popup;
       };
       const icon=L.divIcon({className:'auxiliary-station',iconSize:[8,8]});
-      L.marker(at(a),{icon}).bindPopup(info(a,b)).addTo(points);
+      L.marker(at(a),{icon}).bindTooltip(laneTooltip(route,a,b,entry)).bindPopup(info(a,b)).addTo(points);
       for(let from=a;from<b;){
         const state=status[from];
         let to=from+1;
@@ -178,7 +189,8 @@
     const title=element('strong',route.label);
     title.style.borderLeft='5px solid '+routeColors[i];title.style.paddingLeft='6px';
     row.append(title);
-    const reference=[], byStatus=colors.map(()=>[]);
+    const baseline=L.layerGroup(), byStatus=colors.map(()=>[]);
+    const laneRecords=new Map(route.laneDetails.map(entry=>[entry[0],entry]));
     const auxiliaryStations=new Set(route.auxiliaryStations);
     const alerts=L.layerGroup();
     const status=new Uint8Array(route.end);
@@ -187,14 +199,19 @@
       const at=m=>location(e+(m-a)*(x-e)/(b-a),n+(m-a)*(y-n)/(b-a));
       const endpoints=[at(a),at(b)];
       endpoints.forEach(p=>bounds.extend(p));
-      if(!auxiliaryStations.has(a)&&!auxiliaryStations.has(b))reference.push(endpoints);
+      if(!auxiliaryStations.has(a)&&!auxiliaryStations.has(b)){
+        const line=L.polyline(endpoints,{color:"#fff",weight:4,dashArray:"6 5",bubblingMouseEvents:false});
+        const entry=laneRecords.get(a);
+        if(entry)line.bindTooltip(laneTooltip(route,a,b,entry),{sticky:true});
+        line.addTo(baseline);
+      }
       for(let start=a;start<b;){
         let stop=start+1;
         while(stop<b && status[stop]===status[start])stop++;
         byStatus[status[start]].push([at(start),at(stop)]);start=stop;
       }
     }
-    const baseline=L.polyline(reference,{color:'#fff',weight:3,dashArray:'6 5',interactive:false});
+
     const coverage=L.layerGroup(byStatus.map((segments,s)=>L.polyline(segments,{color:colors[s],weight:5,interactive:false})));
     for(const [from,to] of route.gaps){
       const box=L.latLngBounds([]);
