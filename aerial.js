@@ -261,5 +261,53 @@
   $('plan-select-all').addEventListener('click',()=>{planInputs.forEach(input=>input.checked=true);refreshPlan();});
   $('plan-select-none').addEventListener('click',()=>{planInputs.forEach(input=>input.checked=false);refreshPlan();});
   refreshPlan();
+  map.createPane('lane-reference').style.zIndex='390';
+  const laneLayers=L.layerGroup().addTo(map);
+  const laneTypes=['主線','輔助類','待分類'];
+  const laneStyles=[
+    {color:'#16a99b',weight:8},
+    {color:'#ffcf40',weight:5,dashArray:'7 7'},
+    {color:'#c98aff',weight:8,dashArray:'4 5'}
+  ];
+  const totals=[0,0,0];
+  function laneSummary(label,meters){
+    const row=element('tr');
+    row.append(element('th',label));
+    meters.forEach(m=>row.append(element('td',(m/1000).toFixed(3)+' 車道公里')));
+    $('lane-table').append(row);
+  }
+  data.forEach((route,i)=>{
+    const item=element('option',route.label);item.value=i;$('lane-route').append(item);
+    laneSummary(route.label,route.laneClasses);
+    route.laneClasses.forEach((meters,j)=>totals[j]+=meters);
+  });
+  laneSummary('合計',totals);
+  const laneChecks=laneTypes.map((label,i)=>{
+    const checkbox=option(label,false,showLanes);
+    checkbox.style.borderBottom='3px solid '+laneStyles[i].color;
+    $('lane-controls').append(checkbox);
+    return checkbox.querySelector('input');
+  });
+  function showLanes(){
+    laneLayers.clearLayers();
+    const route=data[+$('lane-route').value];
+    const details=new Map(route.laneDetails.map(row=>[row[0],row]));
+    for(const [a,b,e,n,x,y] of route.map){
+      const entry=details.get(a);
+      if(!entry)continue;
+      const [,main,aux,unknown]=entry;
+      const counts=[main,aux.length,unknown];
+      for(const [i,input] of laneChecks.entries()){
+        if(!input.checked||!counts[i])continue;
+        const popup=element('div');
+        popup.append(element('strong',route.label+' · '+fmt(a)+'–'+fmt(b)),
+          element('div','主線 '+main+' 車道 · 輔助類 '+aux.length+' 車道 · 待分類 '+unknown+' 車道'));
+        if(aux.length)popup.append(element('div',aux.map(([type,width])=>type+' '+width+' m').join('、')));
+        L.polyline([location(e,n),location(x,y)],{...laneStyles[i],pane:'lane-reference',bubblingMouseEvents:false})
+          .bindPopup(popup).addTo(laneLayers);
+      }
+    }
+  }
+  $('lane-route').addEventListener('change',showLanes);
   activePoints.add(0);loadPoints(0);
 })();
