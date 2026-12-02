@@ -26,7 +26,7 @@
 <div id="plan-list" class="plan-list"></div>
 <p class="muted">勾選路線模擬補收完成。以 CSV 標註里程為限，逐公尺比較 WKT 折線與相同方向平面主線，距離須在 15 公尺內，方向差在 60° 內。重疊路線只計一次，紅框整段補齊才解除。高架引道先列為待核對。估算反映主線路線覆蓋，逐車道完成度仍需以補收後的 GNSS 或車道紀錄核對。</p></details>
 <details id="lane-panel" open><summary>主線與輔助車道</summary>
-<p class="muted">依國道 CSV 的車道寬度與類型欄位統計。圖層沿 CSV 基準線標記里程區間，可點線查看車道數與類型。車道線的位置仍需逐車道圖資確認。</p>
+<p class="muted">依國道 CSV 的車道寬度與類型欄位統計。車道圖層沿 CSV 座標標記里程區間，可點線查看車道數與類型。「CSV 基準線」會跳過原表標有輔助、加速或減速車道的區間，斷點兩側各自顯示。車道線的位置仍需逐車道圖資確認。</p>
 <div class="scroll"><table><thead><tr><th>路線</th><th>主線</th><th>輔助類</th><th>待分類</th></tr></thead><tbody id="lane-table"></tbody></table></div>
 <div class="map-controls" id="lane-controls"><label>查看路線 <select id="lane-route"></select></label></div>
 </details>
@@ -154,7 +154,7 @@ render();
 <script src="proj4.js"></script>
 <script src="point-data.js"></script>
 <script src="plan-data.js"></script>
-<script src="aerial.js?v=lanes-1"></script>
+<script src="aerial.js?v=baseline-2"></script>
 <script src="source-preview.js?v=1"></script>
 </body>
 </html>
